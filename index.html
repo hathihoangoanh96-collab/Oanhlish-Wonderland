@@ -3815,8 +3815,35 @@ function play(P){
   const roster=arr(c.roster).map(String),classes=arr(c.classes).map(String);
   const saved=(()=>{try{return JSON.parse(lsGet('hw_stu')||'{}')}catch(e){return{}}})();
 
+  /* bài đã nộp từ chính máy này (để xem điểm sau), không cho chọn tên người khác */
+  const mineList=()=>{try{return arr(JSON.parse(lsGet('sp_mine')||'[]')).filter(x=>x&&x.code===code&&/^[\w-]+$/.test(x.id))}catch(e){return[]}};
+  const remember=id=>{let p=[];try{p=arr(JSON.parse(lsGet('sp_mine')||'[]'))}catch(e){}if(!p.some(x=>x&&x.id===id))p.push({code,id});lsSet('sp_mine',JSON.stringify(p.slice(-60)))};
+  async function marks(){
+    stopRec(true);stopSpeak();
+    box.innerHTML=`<div class="spk-card"><h2>📬 Điểm của con</h2><div data-list>⏳ Đang mở…</div><div class="spk-row" style="justify-content:center"><button class="btn" type="button" data-rl>↻ Tải lại</button><button class="btn ghost" type="button" data-bk>← Quay lại</button></div></div>`;
+    const list=box.querySelector('[data-list]');
+    box.querySelector('[data-rl]').onclick=marks;box.querySelector('[data-bk]').onclick=start;
+    let got;
+    try{got=(await Promise.all(mineList().map(m=>X().DB.get('hw_sub/'+code+'/items/'+m.id)))).filter(Boolean)}
+    catch(e){if(alive())list.textContent='Chưa mở được điểm. Con kiểm tra mạng rồi bấm Tải lại.';return}
+    if(!alive()||!list.isConnected)return;
+    got.sort((a,b)=>String(b.finishedAt).localeCompare(String(a.finishedAt)));
+    list.innerHTML=got.length?got.map(x=>{
+      const sp=arr(x.sp).map(r=>({...r,score:r.score==null?null:n100(r.score)})),wait=waiting({sp}),part=!wait&&sp.some(r=>r.pending);
+      return `<div class="form" style="margin-top:12px;text-align:left"><h3>${esc(x.name)} · Lần ${num(x.attempt)}</h3><p class="hint">Nộp lúc ${esc(X().fmtDT(x.finishedAt))}</p>
+      ${wait?'<p style="font-weight:800">⏳ Cô chưa chấm. Con quay lại sau nhé.</p>':`<div class="spk-big" style="text-align:center">${n100(x.score)}</div><p style="font-weight:800;text-align:center">${part?'điểm tạm tính, cô còn chấm tiếp':'điểm của con'}</p>`}
+      ${sp.map((r,i)=>`<div class="spk-class"><span>${i+1}. ${esc(String(r.text||''))}</span><b>${r.skipped?'bỏ qua':r.score==null?'⏳':r.score+' điểm'}</b></div>${r.note?`<p class="hint">💬 Cô nhận xét: ${esc(String(r.note))}</p>`:''}`).join('')}</div>`}).join('')
+      :'<p>Không còn bài nào của con ở đây.</p>';
+  }
   function start(){
+    if(!preview&&P.closed){
+      box.innerHTML=`<div class="spk-card"><div style="font-size:4.5rem">⏰</div><h1>${esc(hw.title)}</h1><p style="font-weight:800">Bài này đã hết hạn nộp.</p>
+      ${mineList().length?'<button class="btn" type="button" data-mk>📬 Xem điểm cô chấm</button>':'<p class="hint">Muốn xem điểm, con mở link này trên đúng điện thoại (hoặc máy tính) và trình duyệt đã làm bài.</p>'}</div>`;
+      const m=box.querySelector('[data-mk]');if(m)m.onclick=marks;
+      return;
+    }
     box.innerHTML=`<div class="spk-card"><div style="font-size:4.5rem">🎤</div><h1>${esc(hw.title)}</h1>
+    ${!preview&&mineList().length?'<button class="btn" type="button" data-mk>📬 Xem điểm cô chấm</button>':''}
     <p class="hint">${qs.length} câu · ${esc(countText(qs))}${c.deadline?' · Hạn: '+esc(X().fmtDT(c.deadline)):''}</p>
     ${roster.length?`<label>Chọn tên của con<select class="fi" data-nm><option value="">— chọn tên —</option>${roster.map(n=>`<option ${n===saved.name?'selected':''}>${esc(n)}</option>`).join('')}<option value="__other">Tên con không có ở đây…</option></select></label><label data-other hidden>Họ và tên<input class="fi" data-nm2 maxlength="40"></label>`
       :`<label>Họ và tên<input class="fi" data-nm2 maxlength="40" autocomplete="name" value="${esc(preview?'Xem thử':saved.name||'')}"></label>`}
@@ -3825,6 +3852,7 @@ function play(P){
     <p class="hint">${manual?'Con thu âm từng câu, nghe lại rồi nộp. Cô giáo sẽ nghe và chấm.':'Máy tính (AI) sẽ nghe và chấm giọng của con để luyện tập; cô giáo có thể chấm lại.'}${keepAudio?' Bản ghi âm được lưu để cô nghe.':''}</p>
     <p class="spk-warn" data-msg></p><button class="btn hws-go" type="button" data-go>BẮT ĐẦU</button></div>`;
     const q=s=>box.querySelector(s),sel=q('[data-nm]');
+    if(q('[data-mk]'))q('[data-mk]').onclick=marks;
     if(sel)sel.onchange=()=>{q('[data-other]').hidden=sel.value!=='__other'};
     if(!recSupported())q('[data-msg]').textContent=micHelp();
     q('[data-mictest]').onclick=async e=>{
@@ -3985,7 +4013,8 @@ function play(P){
         if(!p.some(x=>x.id===sub.id)){p.push(sub);lsSet('hw_pending',JSON.stringify(p.slice(-5)))}
         retry('⚠️ Chưa gửi được bài.');return;
       }
-      if(manual){say('✅ Đã nộp bài cho cô giáo.');return}
+      remember(sub.id);
+      if(manual){say('✅ Đã nộp bài cho cô giáo.<br><span class="hint">Khi cô chấm xong, con mở lại link này trên đúng máy và trình duyệt này, rồi bấm “Xem điểm cô chấm”.</span>');return}
       say('✅ Đã gửi kết quả cho cô giáo.');
       if(!keepAudio||!Object.keys(audio).length)return;
       say('✅ Đã gửi kết quả. ⏳ Đang gửi bản ghi âm, con chờ một chút…');
@@ -11349,8 +11378,8 @@ async function viewStudent(code,tok){
     $('#hwRe').onclick=()=>viewStudent(code,tok);return;
   }
   flushPending();
+  if(hw.kind==='speaking'){SPK.play({c,hw,code,closed:c.status==='ended'||!!(c.deadline&&Date.now()>Date.parse(c.deadline))});return}
   if(c.status==='ended'||(c.deadline&&Date.now()>Date.parse(c.deadline))){root.innerHTML=infoView('⏰','Bài tập đã kết thúc','Bài này đã hết hạn nộp. Hãy hỏi cô giáo nhé.');return}
-  if(hw.kind==='speaking'){SPK.play({c,hw,code});return}
   const ST=hw.settings,saved=(()=>{try{return JSON.parse(lsGet('hw_stu')||'{}')}catch(e){return{}}})();
   const classes=arr(c.classes);
   root.innerHTML=`<div class="hws"><div class="hws-start"><div class="big" style="font-size:4.5rem">📚</div><h1>${h(hw.title)}</h1>${hw.desc?`<p class="hint">${h(hw.desc)}</p>`:''}<div class="hws-info"><span>${hw.questions.length} câu hỏi</span><span>${ST.time?ST.time+' giây / câu':'Không giới hạn giờ'}</span>${ST.cardEvery?'<span>🎁 Thẻ may mắn</span>':''}${c.attempts?`<span>${c.attempts} lần làm</span>`:''}${c.deadline?`<span>Hạn: ${fmtDT(c.deadline)}</span>`:''}</div>
