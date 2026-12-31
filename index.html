@@ -3730,6 +3730,20 @@ async function callScore(body){
     throw new Error(j.message||(r.status===404?'Chưa cài máy chấm trên website (thiếu Netlify Function speaking-score).':'Máy chấm báo lỗi '+r.status+'.'));
   }
 }
+/* Có máy chấm (đã cài khóa Azure) hay không. Không có thì chạy chế độ cô tự chấm. */
+async function scorerReady(){
+  try{const r=await fetch(apiUrl(),{cache:'no-store'});const j=r.ok?await r.json():null;return !!(j&&j.ok&&j.speech)}catch(e){return false}
+}
+/* bản WAV nhỏ (8 kHz, 8 bit) cho máy ghi ra tệp quá lớn */
+function smallWav(a){
+  const n=a.length>>1,b=new ArrayBuffer(44+n),v=new DataView(b),t=(o,x)=>{for(let i=0;i<x.length;i++)v.setUint8(o+i,x.charCodeAt(i))};
+  t(0,'RIFF');v.setUint32(4,36+n,true);t(8,'WAVE');t(12,'fmt ');v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);
+  v.setUint32(24,8000,true);v.setUint32(28,8000,true);v.setUint16(32,1,true);v.setUint16(34,8,true);t(36,'data');v.setUint32(40,n,true);
+  for(let i=0;i<n;i++){const x=Math.max(-1,Math.min(1,(a[2*i]+a[2*i+1])/2));v.setUint8(44+i,Math.round(128+x*127))}
+  return new Blob([b],{type:'audio/wav'});
+}
+/* bài chưa được cô chấm câu nào */
+const waiting=x=>arr(x.sp).some(r=>r.pending)&&!arr(x.sp).some(r=>r.score!=null&&!r.skipped);
 /* chấm một câu: q = câu hỏi, samples = âm thanh đã cắt, auth = {code} hoặc {preview,token} */
 async function assess(q,samples,auth){
   const seconds=samples.length/16000,base=auth.code?{code:auth.code,qid:q.id}:{preview:{type:q.type,text:q.text,refs:q.refs},token:auth.token};
@@ -3793,7 +3807,7 @@ const bindHear=el=>el.querySelectorAll('[data-hear]').forEach(b=>b.onclick=()=>s
 function play(P){
   const {hw,code,preview}=P,c=P.c||{},ST=hw.settings||{},root=X().R(),tok=X().tok();
   const qs=hw.questions.map(q=>normItem(q));
-  const tries=Math.max(1,num(ST.tries)||3),keepAudio=ST.keepAudio!==false&&!preview;
+  const manual=ST.manual===true,tries=Math.max(1,num(ST.tries)||3),keepAudio=(manual||ST.keepAudio!==false)&&!preview;
   const alive=()=>tok===X().tok()&&root.contains(box);
   root.innerHTML='<div class="spk-stage"></div>';const box=root.firstChild;
   let G=null;
@@ -3808,7 +3822,7 @@ function play(P){
       :`<label>Họ và tên<input class="fi" data-nm2 maxlength="40" autocomplete="name" value="${esc(preview?'Xem thử':saved.name||'')}"></label>`}
     <label>Lớp<input class="fi" data-cl maxlength="20" value="${esc(preview?'Xem thử':classes.length===1?classes[0]:saved.cls||'')}" ${classes.length===1?'readonly':''}></label>
     <button class="btn ghost" type="button" data-mictest>🎙 Thử micro</button><p class="hint" data-micmsg></p>
-    <p class="hint">Máy tính (AI) sẽ nghe và chấm giọng của con để luyện tập; cô giáo có thể chấm lại.${keepAudio?' Bản ghi âm được lưu để cô nghe.':''}</p>
+    <p class="hint">${manual?'Con thu âm từng câu, nghe lại rồi nộp. Cô giáo sẽ nghe và chấm.':'Máy tính (AI) sẽ nghe và chấm giọng của con để luyện tập; cô giáo có thể chấm lại.'}${keepAudio?' Bản ghi âm được lưu để cô nghe.':''}</p>
     <p class="spk-warn" data-msg></p><button class="btn hws-go" type="button" data-go>BẮT ĐẦU</button></div>`;
     const q=s=>box.querySelector(s),sel=q('[data-nm]');
     if(sel)sel.onchange=()=>{q('[data-other]').hidden=sel.value!=='__other'};
@@ -3834,13 +3848,13 @@ function play(P){
         const key=X().nk(name,cls),mine=list.filter(x=>(x.nk||X().nk(x.name,x.cls))===key);
         if(!alive())return;
         lsSet('hw_stu',JSON.stringify({name,cls}));
-        if(c.attempts&&mine.length>=c.attempts){msg.textContent=`${name} đã làm đủ ${c.attempts} lần. Điểm cao nhất: ${Math.max(0,...mine.map(x=>x.score))}.`;btn.disabled=false;return}
+        if(c.attempts&&mine.length>=c.attempts){msg.textContent=`${name} đã làm đủ ${c.attempts} lần.`+(manual?'':` Điểm cao nhất: ${Math.max(0,...mine.map(x=>x.score))}.`);btn.disabled=false;return}
         attempt=mine.length+1;
       }
       G={name,cls,attempt,i:0,res:[],audio:{},t0:Date.now(),startedAt:now()};
       /* mở lại trang giữa chừng: làm tiếp từ câu đang dở */
       let old=null;try{old=JSON.parse(lsGet('sp_prog')||'null')}catch(x){}
-      if(!preview&&old&&old.code===code&&old.key===X().nk(name,cls)&&old.attempt===attempt&&old.res.length<qs.length){G.res=old.res;G.i=old.res.length;G.startedAt=old.startedAt;G.t0=old.t0}
+      if(!preview&&!manual&&old&&old.code===code&&old.key===X().nk(name,cls)&&old.attempt===attempt&&old.res.length<qs.length){G.res=old.res;G.i=old.res.length;G.startedAt=old.startedAt;G.t0=old.t0}
       ask();
     };
   }
@@ -3877,6 +3891,19 @@ function play(P){
       const lt=n.querySelector('[data-later]');if(lt)lt.onclick=()=>{bestBlob=last;commit(itemOf())};
       const sk=n.querySelector('[data-skip]');if(sk)sk.onclick=()=>armed(sk,()=>commit({qid:q.id,type:q.type,text:q.text,tries:used,score:0,skipped:true}));
     }
+    /* cô tự chấm: chỉ kiểm tra có tiếng rồi giữ lại bản thu */
+    async function keep(blob){
+      busy=true;mic.disabled=true;$q('[data-nav]').innerHTML='';
+      let samples;try{samples=trim(await toSamples(blob))}catch(e){}
+      if(!alive()||qs[G.i]!==q)return;
+      let out=blob;
+      if(samples!==undefined&&(!samples||samples.length<3200)){out=null;st('Chưa nghe thấy giọng con. Con nói to, rõ rồi thu lại nhé.')}
+      else if(out.size>1000000){out=samples?smallWav(samples):null;if(!out||out.size>1000000){out=null;st('Đoạn thu dài quá. Con thu lại và đọc liền mạch hơn nhé.')}}
+      if(out){used++;last=bestBlob=out;best={score:null,pending:true,manual:true};st('✅ Đã thu xong. Con nghe lại, ưng rồi thì bấm sang câu tiếp.')}
+      busy=false;micFace(false);
+      mic.disabled=used>=tries;if(used>=tries)mic.innerHTML='<span>✅</span><b>Đủ lượt</b>';
+      nav();
+    }
     async function grade(blob){
       busy=true;mic.disabled=true;st('⏳ Đang chấm… con đợi một chút nhé.');$q('[data-nav]').innerHTML='';$q('[data-out]').innerHTML='';
       try{
@@ -3910,7 +3937,7 @@ function play(P){
       if(REC){stopRec();return}
       mic.disabled=true;
       try{
-        await startRec(t.max,s=>micFace(true,s),blob=>{micFace(false);grade(blob)});
+        await startRec(t.max,s=>micFace(true,s),blob=>{micFace(false);(manual?keep:grade)(blob)});
         micFace(true,t.max);st('🔴 Đang thu âm… nói xong con bấm “Xong”.');$q('[data-nav]').innerHTML='';
       }catch(e){st(micHelp(e));nav()}
       mic.disabled=false;
@@ -3924,10 +3951,10 @@ function play(P){
     const sub={id:newId(),code:code||'',hwId:hw.id,kind:'speaking',name:G.name.slice(0,60),cls:G.cls.slice(0,30),nk:X().nk(G.name,G.cls),attempt:G.attempt,
       startedAt:G.startedAt,finishedAt:now(),durationSec:Math.max(1,Math.round((Date.now()-G.t0)/1000)),sp:G.res,...totals(G.res),speedPts:0,cardPts:0,details:[],cards:[]};
     const again=preview||!c.attempts||G.attempt<c.attempts;
-    box.innerHTML=`<div class="spk-card"><div style="font-size:5rem">${sub.score>=80?'🏆':sub.score>=50?'👏':'💪'}</div><h2>${esc(G.name)} ơi, con đã hoàn thành!</h2>
-    <div class="spk-big">${sub.score}</div><p style="font-weight:800">điểm trung bình</p>
-    <div class="spk-bars">${G.res.map((r,i)=>`<div class="spk-bar"><span>${i+1}. ${esc(r.text.slice(0,40))}</span><span>${r.score==null?'⏳ cô chấm':stars(r.score)}</span><b>${r.score==null?'–':r.score}</b></div>`).join('')}</div>
-    ${G.res.some(r=>r.pending)?'<p class="hint">Một số câu đang chờ cô giáo chấm, điểm có thể thay đổi.</p>':''}
+    box.innerHTML=`<div class="spk-card"><div style="font-size:5rem">${manual?'🎉':sub.score>=80?'🏆':sub.score>=50?'👏':'💪'}</div><h2>${esc(G.name)} ơi, con đã hoàn thành!</h2>
+    ${manual?'<p style="font-weight:800">Cô giáo sẽ nghe và chấm bài của con.</p>':`<div class="spk-big">${sub.score}</div><p style="font-weight:800">điểm trung bình</p>`}
+    <div class="spk-bars">${G.res.map((r,i)=>`<div class="spk-bar"><span>${i+1}. ${esc(r.text.slice(0,40))}</span><span>${r.skipped&&manual?'bỏ qua':r.score==null?'⏳ cô chấm':stars(r.score)}</span><b>${r.score==null||manual?'–':r.score}</b></div>`).join('')}</div>
+    ${!manual&&G.res.some(r=>r.pending)?'<p class="hint">Một số câu đang chờ cô giáo chấm, điểm có thể thay đổi.</p>':''}
     <p data-sv role="status" style="font-weight:800">${preview?'Đây là bản xem thử, không lưu kết quả.':'⏳ Đang gửi kết quả…'}</p>
     <div class="spk-row" style="justify-content:center">${again?'<button class="btn" type="button" data-ag>🔁 Làm lại</button>':''}${preview?'<button class="btn ghost" type="button" data-ex>← Quay lại</button>':'<a class="btn ghost" href="#hw">Nhập mã khác</a>'}</div></div>`;
     const q=s=>box.querySelector(s),audio=G.audio,done=G;
@@ -3936,21 +3963,33 @@ function play(P){
     if(preview)return;
     lsSet('sp_prog','null');
     const say=h=>{const e=q('[data-sv]');if(e&&alive())e.innerHTML=h};
+    const upload=async()=>{
+      let lost=0;
+      for(const [qid,blob] of Object.entries(audio)){
+        try{const a=await blobUrl(blob);if(a.length>1400000)throw new Error('big');await X().DB.set(`sp_audio/${code}/${sub.id}/${qid}`,{a})}catch(e){lost++}
+      }
+      return lost;
+    };
+    const retry=msg=>{say(msg+' Con giữ nguyên trang và bấm <button class="btn sm" type="button" data-rs>Gửi lại</button>');const b=q('[data-rs]');if(b)b.onclick=()=>{say('⏳ Đang gửi lại…');send()}};
+    let uploaded=false,failed=false;
     const send=async()=>{
+      if(manual&&!uploaded){
+        if(failed)sub.id=newId();
+        say('⏳ Đang gửi bản ghi âm, con chờ một chút và đừng đóng trang…');
+        if(await upload()){failed=true;retry('⚠️ Chưa gửi được bản ghi âm nên cô chưa nhận được bài.');return}
+        uploaded=true;
+      }
       try{await X().DB.set('hw_sub/'+code+'/items/'+sub.id,sub)}
       catch(e){
         let p=[];try{p=JSON.parse(lsGet('hw_pending')||'[]')}catch(x){}
         if(!p.some(x=>x.id===sub.id)){p.push(sub);lsSet('hw_pending',JSON.stringify(p.slice(-5)))}
-        say('⚠️ Chưa gửi được kết quả. Con giữ nguyên trang và bấm <button class="btn sm" type="button" data-rs>Gửi lại</button>');
-        const b=q('[data-rs]');if(b)b.onclick=send;return;
+        retry('⚠️ Chưa gửi được bài.');return;
       }
+      if(manual){say('✅ Đã nộp bài cho cô giáo.');return}
       say('✅ Đã gửi kết quả cho cô giáo.');
       if(!keepAudio||!Object.keys(audio).length)return;
       say('✅ Đã gửi kết quả. ⏳ Đang gửi bản ghi âm, con chờ một chút…');
-      let lost=0;
-      for(const [qid,blob] of Object.entries(audio)){
-        try{const a=await blobUrl(blob);if(a.length>900000)throw new Error('big');await X().DB.set(`sp_audio/${code}/${sub.id}/${qid}`,{a})}catch(e){lost++}
-      }
+      const lost=await upload();
       say(lost?`✅ Đã gửi kết quả cho cô. (${lost} bản ghi âm chưa gửi được.)`:'✅ Đã gửi kết quả và bản ghi âm cho cô giáo.');
     };
     send();
@@ -3992,10 +4031,9 @@ async function checkAI(){
   if(!ai){try{const r=await fetch(apiUrl(),{cache:'no-store'});ai=r.ok?await r.json():{fail:r.status}}catch(e){ai={fail:'net'}}}
   if(!el.isConnected)return;
   const good=ai.ok&&ai.speech;
-  el.className='spk-ai '+(good?'ok':'bad');
+  el.className='spk-ai ok';
   el.textContent=good?`🤖 Máy chấm AI đã sẵn sàng: chấm phát âm ✓ · chấm nội dung câu trả lời ${ai.content?'✓':'chưa bật (cô tự chấm phần nội dung)'}`
-    :ai.ok?'⚠️ Máy chấm đã cài nhưng chưa có khóa Azure (AZURE_SPEECH_KEY, AZURE_SPEECH_REGION trên Netlify). Học sinh chưa được chấm điểm.'
-    :'⚠️ Chưa thấy máy chấm AI. Cần đưa thư mục netlify/functions lên website và cài khóa. Vẫn soạn và lưu bộ đề bình thường.';
+    :'👩‍🏫 Chế độ cô tự chấm: học sinh thu âm và nộp, cô nghe rồi cho điểm. (Website chưa nối với máy chấm AI.)';
   if(!good)ai=null;
 }
 function bank(){
@@ -4029,9 +4067,10 @@ function bank(){
     if(a==='del')armed(b,async()=>{try{await X().DB.del(BANK+'/'+s.id);sets=sets.filter(x=>x.id!==s.id);if(draft&&draft.id===s.id){draft=null;dirty=false}bank();toast('Đã xóa bộ đề. Bài đã giao trước đó vẫn giữ nguyên.')}catch(x){toast(X().dbErr(x))}});
   };
 }
-function tryOut(s,back){
+async function tryOut(s,back){
   if(!s.items.filter(i=>i.text.trim()).length){toast('Bộ đề chưa có câu nào.');return}
-  play({preview:true,hw:{id:'preview',title:s.name||'Làm thử',questions:s.items.filter(i=>i.text.trim()),settings:{tries:5,showQ:true}},c:{},code:'',exit:()=>{mount();back()}});
+  const manual=!await scorerReady();
+  play({preview:true,hw:{id:'preview',title:s.name||'Làm thử',questions:s.items.filter(i=>i.text.trim()),settings:{tries:5,showQ:true,manual}},c:{},code:'',exit:()=>{mount();back()}});
 }
 function edit(s,isNew){
   if(draft&&dirty&&draft.id!==s.id&&!confirm('Bộ đề đang soạn chưa lưu sẽ bị bỏ. Tiếp tục?'))return false;
@@ -4199,7 +4238,7 @@ async function assign(set){
     <div class="hw-grid2"><label class="hw-lab">Số lần làm cả bài<select class="fi" name="attempts">${[1,2,3,5,0].map(n=>`<option value="${n}" ${n===2?'selected':''}>${n?n+' lần':'Không giới hạn'}</option>`).join('')}</select></label>
       <label class="hw-lab">Lượt thu âm mỗi câu<select class="fi" name="tries">${[1,2,3,5].map(n=>`<option ${n===3?'selected':''}>${n}</option>`).join('')}</select></label></div>
     <label class="chk"><input type="checkbox" name="roster" checked> Học sinh chọn tên từ danh sách lớp (ai có mã bài đều thấy danh sách tên)</label>
-    <label class="chk"><input type="checkbox" name="audio" checked> Lưu bản ghi âm để cô nghe lại (cần dán Rules Firebase mới)</label>
+    <label class="chk"><input type="checkbox" name="audio" checked> Lưu bản ghi âm để cô nghe lại (cần dán Rules Firebase mới; luôn lưu khi cô tự chấm)</label>
     <label class="chk"><input type="checkbox" name="showQ" checked> Listen and Answer: hiện chữ của câu hỏi</label>
     <button class="btn" type="submit" style="background:var(--mint);font-size:1.2rem;min-height:56px;margin-top:10px">🚀 GIAO BÀI</button><p class="spk-warn" data-msg></p></form>`);
   const f=panel.querySelector('form'),each=f.elements.each;
@@ -4215,6 +4254,7 @@ async function assign(set){
     if(chosen.some(c=>c.dl&&new Date(c.dl)<new Date())){msg('Thời hạn phải ở tương lai.');return}
     const btn=f.querySelector('[type=submit]');btn.disabled=true;msg('Đang tạo bài…');
     try{
+      const manual=!await scorerReady();
       const attempts=+f.elements.attempts.value,title=f.elements.title.value.trim()||s.name,at=now(),used=new Set(),list=[];
       for(const c of chosen){
         let code='';for(let k=0;k<8&&!code;k++){const t=X().genCode();if(!used.has(t)&&!await X().DB.get('hw_codes/'+t))code=t}
@@ -4223,7 +4263,7 @@ async function assign(set){
       }
       const history=list.map(({roster,...a})=>a);
       const hw={id:newId(),kind:'speaking',setId:s.id,title,desc:s.topic,grade:s.grade,unit:s.unit||1,createdAt:at,updatedAt:at,
-        settings:{attempts,tries:+f.elements.tries.value,keepAudio:f.elements.audio.checked,showQ:f.elements.showQ.checked},
+        settings:{manual,attempts,tries:+f.elements.tries.value,keepAudio:manual||f.elements.audio.checked,showQ:f.elements.showQ.checked},
         questions:items.map(({on,...q})=>({...q,id:newId(),q:q.text,ans:q.refs[0]||''})),history,
         asg:{code:list[0].code,classes:list.map(a=>a.classes[0]),deadline:list.every(a=>a.deadline)?list.map(a=>a.deadline).sort().pop():'',attempts,status:'active',at}};
       await X().persist(hw,[]);
@@ -4273,15 +4313,15 @@ async function results(hw,tok){
     const m=new Map();
     roster.forEach(n=>m.set(X().nk(n,clsName()),{name:n,list:[]}));
     subs.forEach(x=>{const k=x.nk||X().nk(x.name,x.cls);if(!m.has(k))m.set(k,{name:x.name,list:[]});m.get(k).list.push(x)});
-    return [...m.values()].map(s=>({...s,best:s.list.slice().sort((a,b)=>b.score-a.score)[0]||null})).sort((a,b)=>a.name.localeCompare(b.name,'vi'));
+    return [...m.values()].map(s=>({...s,best:s.list.slice().sort((a,b)=>waiting(a)-waiting(b)||b.score-a.score||String(b.finishedAt).localeCompare(String(a.finishedAt)))[0]||null})).sort((a,b)=>a.name.localeCompare(b.name,'vi'));
   };
   const byType=(x,k)=>avg(arr(x.sp).filter(r=>r.type===k&&r.score!=null).map(r=>n100(r.score)));
   const weakWords=()=>{const m=new Map();students().forEach(s=>s.best&&arr(s.best.sp).forEach(r=>arr(r.words).forEach(w=>{if(w.e!=='Insertion'&&(w.s<60||w.e==='Omission')){const k=String(w.w).toLowerCase();m.set(k,(m.get(k)||0)+1)}})));return [...m].sort((a,b)=>b[1]-a[1]).slice(0,12)};
   const types=KEYS.filter(k=>hw.questions.some(x=>x.type===k));
   function paint(){
     const st=students(),did=st.filter(s=>s.best),weak=weakWords();
-    box().innerHTML=`<div class="hw-sum"><div><b>${did.length}/${st.length}</b>đã nộp</div><div><b>${avg(did.map(s=>s.best.score))??'—'}</b>điểm trung bình</div><div><b>${did.filter(s=>arr(s.best.sp).some(r=>r.pending)).length}</b>bài chờ cô chấm</div></div>
-    ${st.length?`<div class="hw-tblw"><table class="hw-tbl"><thead><tr><th>#</th><th>Họ tên</th><th class="n">Lần</th><th class="n">Điểm cao nhất</th>${types.map(k=>`<th class="n">${TY[k].vi}</th>`).join('')}<th>Nộp lúc</th></tr></thead><tbody>${st.map((s,i)=>s.best?`<tr class="cl" data-i="${i}" tabindex="0"><td>${i+1}</td><td><b>${esc(s.name)}</b></td><td class="n">${s.list.length}</td><td class="n"><b>${s.best.score}</b>${arr(s.best.sp).some(r=>r.pending)?' ⏳':''}</td>${types.map(k=>`<td class="n">${byType(s.best,k)??'—'}</td>`).join('')}<td>${esc(X().fmtDT(s.best.finishedAt))}</td></tr>`:`<tr><td>${i+1}</td><td>${esc(s.name)}</td><td colspan="${types.length+3}" class="hint">Chưa nộp</td></tr>`).join('')}</tbody></table></div><p class="hint">Bấm vào tên để xem từng câu, nghe giọng và chấm lại.</p>`:'<div class="empty">Chưa có học sinh nộp bài.</div>'}
+    box().innerHTML=`<div class="hw-sum"><div><b>${did.length}/${st.length}</b>đã nộp</div><div><b>${avg(did.filter(s=>!waiting(s.best)).map(s=>s.best.score))??'—'}</b>điểm trung bình</div><div><b>${did.filter(s=>arr(s.best.sp).some(r=>r.pending)).length}</b>bài chờ cô chấm</div></div>
+    ${st.length?`<div class="hw-tblw"><table class="hw-tbl"><thead><tr><th>#</th><th>Họ tên</th><th class="n">Lần</th><th class="n">Điểm cao nhất</th>${types.map(k=>`<th class="n">${TY[k].vi}</th>`).join('')}<th>Nộp lúc</th></tr></thead><tbody>${st.map((s,i)=>s.best?`<tr class="cl" data-i="${i}" tabindex="0"><td>${i+1}</td><td><b>${esc(s.name)}</b></td><td class="n">${s.list.length}</td><td class="n"><b>${waiting(s.best)?'chờ chấm':s.best.score}</b>${arr(s.best.sp).some(r=>r.pending)?' ⏳':''}</td>${types.map(k=>`<td class="n">${byType(s.best,k)??'—'}</td>`).join('')}<td>${esc(X().fmtDT(s.best.finishedAt))}</td></tr>`:`<tr><td>${i+1}</td><td>${esc(s.name)}</td><td colspan="${types.length+3}" class="hint">Chưa nộp</td></tr>`).join('')}</tbody></table></div><p class="hint">Bấm vào tên để xem từng câu, nghe giọng và chấm lại.</p>`:'<div class="empty">Chưa có học sinh nộp bài.</div>'}
     ${weak.length?`<div class="form"><h4>Từ cả lớp hay đọc sai</h4><div class="spk-words">${weak.map(([w,n])=>`<button type="button" class="spk-w bad" data-hear="${esc(w)}">${esc(w)} ×${n}</button>`).join('')}</div></div>`:''}`;
     bindHear(box());
     box().querySelectorAll('tr[data-i]').forEach(tr=>{tr.onclick=()=>detail(st[+tr.dataset.i]);tr.onkeydown=e=>{if(e.key==='Enter')tr.click()}});
@@ -4298,7 +4338,7 @@ async function results(hw,tok){
   }
   function detail(student,pickId){
     const x=student.list.find(s=>s.id===pickId)||student.best;
-    const panel=openModal(`${esc(student.name)} · ${x.score} điểm`,`${student.list.length>1?`<select class="fi" data-at style="max-width:340px">${student.list.map(s=>`<option value="${esc(s.id)}" ${s.id===x.id?'selected':''}>Lần ${s.attempt} · ${s.score} điểm · ${esc(X().fmtDT(s.finishedAt))}</option>`).join('')}</select>`:''}
+    const panel=openModal(`${esc(student.name)} · ${waiting(x)?'chờ chấm':x.score+' điểm'}`,`${student.list.length>1?`<select class="fi" data-at style="max-width:340px">${student.list.map(s=>`<option value="${esc(s.id)}" ${s.id===x.id?'selected':''}>Lần ${s.attempt} · ${waiting(s)?'chờ chấm':s.score+' điểm'} · ${esc(X().fmtDT(s.finishedAt))}</option>`).join('')}</select>`:''}
       ${x.sp.map((r,i)=>`<div class="form" style="margin-top:12px"><div class="spk-row">${typeTag(r.type)}<b>Câu ${i+1}: ${r.score==null?'chờ cô chấm':r.score+' điểm'}</b>${r.skipped?'<span class="hint">(bỏ qua)</span>':''}${r.teacher?'<span class="hint">(cô đã chấm)</span>':''}</div>
         <div>${esc(r.text)}</div>${r.said!==undefined||r.words.length?resultHTML(r.type,r):''}
         <div class="spk-row"><button class="btn ghost sm" type="button" data-au="${i}">▶ Nghe giọng</button><input class="fi" type="number" min="0" max="100" data-sc="${i}" style="width:100px" placeholder="Điểm" aria-label="Điểm cô chấm" value="${r.score??''}"><input class="fi" data-cm="${i}" style="flex:1;min-width:160px" maxlength="200" placeholder="Nhận xét của cô" value="${esc(r.note||'')}"></div></div>`).join('')}
@@ -4319,7 +4359,7 @@ async function results(hw,tok){
         else if(v!==''&&r.pending){out.teacher=true;out.pending=false}
         return out});
       const next={...x,sp,...totals(sp)};
-      try{await X().DB.set('hw_sub/'+code+'/items/'+x.id,next);Object.assign(x,next);student.list.sort((a,b)=>b.score-a.score);student.best=student.list[0];closeModal();paint();toast('Đã lưu điểm cô chấm.')}
+      try{await X().DB.set('hw_sub/'+code+'/items/'+x.id,next);Object.assign(x,next);student.list.sort((a,b)=>waiting(a)-waiting(b)||b.score-a.score);student.best=student.list[0];closeModal();paint();toast('Đã lưu điểm cô chấm.')}
       catch(e){toast(X().dbErr(e))}
     };
   }
@@ -4328,7 +4368,7 @@ async function results(hw,tok){
   q('[data-xl]').onclick=async()=>{
     const st=students();if(!st.some(s=>s.best)){toast('Chưa có kết quả để xuất.');return}
     const r1=[['STT','Họ tên','Lớp','Số lần làm','Điểm cao nhất',...types.map(k=>TY[k].n),'Nộp lúc']];
-    st.forEach((s,i)=>r1.push(s.best?[i+1,s.name,clsName(),s.list.length,s.best.score,...types.map(k=>byType(s.best,k)??''),X().fmtDT(s.best.finishedAt)]:[i+1,s.name,clsName(),0,'Chưa nộp']));
+    st.forEach((s,i)=>r1.push(s.best?[i+1,s.name,clsName(),s.list.length,waiting(s.best)?'Chờ chấm':s.best.score,...types.map(k=>byType(s.best,k)??''),X().fmtDT(s.best.finishedAt)]:[i+1,s.name,clsName(),0,'Chưa nộp']));
     const r2=[['Họ tên','Lần làm','Câu','Dạng','Nội dung','Điểm','Phát âm','Trôi chảy','Đầy đủ','Ngữ điệu','Học sinh nói','Từ cần luyện','Nhận xét AI','Nhận xét của cô']];
     st.forEach(s=>s.list.forEach(x=>x.sp.forEach((r,i)=>r2.push([s.name,x.attempt,i+1,TY[r.type].n,r.text,r.score??'',r.acc??'',r.flu??'',r.comp??'',r.pro??'',r.said||'',r.words.filter(w=>w.s<60||w.e==='Omission').map(w=>w.w).join(', '),r.content&&r.content.comment||'',r.note||'']))));
     const name=hw.title.replace(/[^\p{L}\p{N} ._-]/gu,'').trim()||'speaking';
@@ -10474,7 +10514,7 @@ const rulesText=uid=>{
     /* AI SPEAKING: bản ghi âm của học sinh – chỉ giáo viên chủ bài (và quản trị) nghe được; học sinh chỉ được gửi thêm */
     sp_audio:{'$c':{'.read':`(${A}) || (${codeMine})`,'.write':`(${A}) || (${codeMine})`,'$s':{'$q':{
       '.write':"!data.exists() && newData.exists() && root.child('hw_codes').child($c).child('status').val() == 'active'",
-      '.validate':"newData.child('a').isString() && newData.child('a').val().length <= 900000"}}}},
+      '.validate':"newData.child('a').isString() && newData.child('a').val().length <= 1500000"}}}},
     hw_sub:{'$c':{'.read':true,'.write':`(${A}) || (${codeMine})`,items:{'$id':{
       '.write':"!data.exists() && newData.exists()",
       '.validate':`(${A}) || (${codeMine}) || (${sub})`}}}}
