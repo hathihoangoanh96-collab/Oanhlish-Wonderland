@@ -3570,10 +3570,10 @@ window.PRES=(()=>{
 .spk-text{font-family:var(--fd);font-weight:800;font-size:clamp(1.6rem,6vw,2.6rem);line-height:1.25;overflow-wrap:anywhere}
 .spk-text.long{font-family:var(--fb);font-size:clamp(1.15rem,4vw,1.5rem);line-height:1.8;text-align:left}
 .spk-mic{font:inherit;font-family:var(--fd);font-weight:800;font-size:1.15rem;width:150px;height:150px;border-radius:50%;border:4px solid var(--line);background:var(--pink);color:var(--on-accent);box-shadow:0 7px 0 var(--shadow);cursor:pointer;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px}
-.spk-mic span{font-size:3rem;line-height:1}
+.spk-mic span{font-size:3rem;line-height:1}.spk-mic>*{pointer-events:none}.spk-mic{touch-action:manipulation;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
 .spk-mic.on{background:var(--bad);color:#fff;animation:spkPulse 1s ease-in-out infinite}
 .spk-mic[disabled]{opacity:.5;cursor:wait;animation:none}
-@keyframes spkPulse{50%{transform:scale(1.07)}}
+@keyframes spkPulse{50%{box-shadow:0 7px 0 var(--shadow),0 0 0 14px rgba(214,47,87,.28)}}
 .spk-stars{font-size:2.6rem;letter-spacing:4px}
 .spk-big{font-family:var(--fd);font-weight:800;font-size:3.4rem;line-height:1}
 .spk-bars{width:100%;max-width:460px;display:flex;flex-direction:column;gap:6px;text-align:left}
@@ -3665,7 +3665,7 @@ async function startRec(maxSec,onTick,onDone){
   }catch(e){stream.getTracks().forEach(t=>t.stop());throw e}
   const chunks=[],t0=Date.now(),me={dropped:false,done:false};
   const free=()=>{clearInterval(me.iv);stream.getTracks().forEach(t=>t.stop())};
-  me.stop=()=>{if(mr.state!=='inactive')mr.stop()};
+  me.stop=()=>{clearInterval(me.iv);if(mr.state!=='inactive')mr.stop()};
   me.drop=()=>{me.dropped=true;free();try{me.stop()}catch(e){}};
   mr.ondataavailable=e=>{if(e.data&&e.data.size)chunks.push(e.data)};
   mr.onstop=()=>{free();if(REC===me)REC=null;if(!me.dropped)onDone(new Blob(chunks,{type:mr.mimeType||'audio/webm'}))};
@@ -3904,7 +3904,7 @@ function play(P){
     <div data-out style="display:contents"></div>
     <div class="spk-row" style="justify-content:center" data-nav><button class="btn ghost sm" type="button" data-skip>Bỏ qua câu này</button></div></div>`;
     const $q=s=>box.querySelector(s),mic=$q('[data-mic]'),st=m=>{$q('[data-st]').textContent=m};
-    const micFace=(on,sec)=>{mic.classList.toggle('on',on);mic.innerHTML=on?`<span>⏹</span><b>Xong (${sec})</b>`:`<span>🎤</span><b>${used?'Thu lại':ans?'Trả lời':'Thu âm'}</b>`};
+    const micFace=(on,sec)=>{mic.classList.toggle('on',on);const set=(t,v)=>{const el=mic.querySelector(t);if(el.textContent!==v)el.textContent=v};set('span',on?'⏹':'🎤');set('b',on?`Xong (${sec})`:used?'Thu lại':ans?'Trả lời':'Thu âm')};
     const say=slow=>{if(!REC)speak(q,slow)};
     $q('[data-say]').onclick=()=>say(false);$q('[data-slow]').onclick=()=>say(true);
     if(hide)$q('[data-show]').onclick=e=>{$q('[data-text]').hidden=false;e.currentTarget.remove()};
@@ -3962,7 +3962,7 @@ function play(P){
     }
     mic.onclick=async()=>{
       if(busy)return;
-      if(REC){stopRec();return}
+      if(REC){mic.disabled=true;mic.classList.remove('on');mic.querySelector('b').textContent='Đang lưu…';st('⏳ Đã bấm Xong, con đợi một chút nhé.');stopRec();return}
       mic.disabled=true;
       try{
         await startRec(t.max,s=>micFace(true,s),blob=>{micFace(false);(manual?keep:grade)(blob)});
@@ -4069,7 +4069,7 @@ function bank(){
   const list=sets.filter(s=>(!flt.g||s.grade==flt.g)&&(!flt.q||(s.name+' '+s.topic).toLowerCase().includes(flt.q.toLowerCase())));
   view.innerHTML=head('🎤 AI SPEAKING ASSESSMENT','Đánh giá năng lực nói tiếng Anh. Tạo bộ đề một lần, giao cho nhiều lớp.')+
   `<div class="spk-ai" data-ai>Đang kiểm tra máy chấm AI…</div>
-  <div class="spk-tabs"><span class="btn" aria-current="page">📚 MY SPEAKING SETS (${sets.length})</span><button class="btn ghost" type="button" data-new>＋ CREATE NEW SET</button><button class="btn ghost" type="button" data-imp>📖 IMPORT FROM VOCABULARY</button></div>
+  <div class="spk-tabs"><span class="btn" aria-current="page">📚 MY SPEAKING SETS (${sets.length})</span><button class="btn ghost" type="button" data-new>＋ CREATE NEW SET</button><button class="btn ghost" type="button" data-imp>📖 IMPORT FROM VOCABULARY</button><button class="btn ghost" type="button" data-book>📘 SỔ ĐIỂM LỚP</button></div>
   ${draft&&dirty?'<div class="spk-ai bad">Có bộ đề đang soạn chưa lưu. <button class="btn sm" type="button" data-resume>Mở tiếp</button></div>':''}
   <div class="hw-filters"><input class="fi s" type="search" data-fq placeholder="Tìm theo tên hoặc chủ đề…" value="${esc(flt.q)}"><select class="fi" data-fg><option value="">Tất cả lớp</option>${GRADES.map(g=>`<option value="${g}" ${flt.g==g?'selected':''}>Grade ${g}</option>`).join('')}</select></div>
   <div class="grid">${list.map(s=>`<article class="hw-card" data-id="${esc(s.id)}"><div class="tags"><span class="tag">Grade ${s.grade}</span>${s.unit?`<span class="tag">Unit ${s.unit}</span>`:''}${s.topic?`<span class="tag">${esc(s.topic)}</span>`:''}</div><h3>${esc(s.name||'(chưa đặt tên)')}</h3><p>${esc(countText(s.items))}</p>
@@ -4079,6 +4079,7 @@ function bank(){
   const q=s=>view.querySelector(s);
   q('[data-new]').onclick=()=>edit(normSet({name:''}),true);
   q('[data-imp]').onclick=()=>picker();
+  q('[data-book]').onclick=()=>book();
   if(q('[data-resume]'))q('[data-resume]').onclick=()=>editor();
   q('[data-fq]').oninput=e=>{flt.q=e.target.value;bank();const i=view.querySelector('[data-fq]');i.focus();i.setSelectionRange(flt.q.length,flt.q.length)};
   q('[data-fg]').onchange=e=>{flt.g=e.target.value;bank()};
@@ -4328,12 +4329,80 @@ function links(hw){
   }));
 }
 
+/* ---------- SỔ ĐIỂM LỚP: gộp mọi bài Speaking của một lớp vào một bảng / một file Excel ---------- */
+const clsKey=n=>String(n||'').trim().toLowerCase().replace(/^lớp\s*/,'').replace(/\s+/g,'');
+async function book(pick){
+  const panel=openModal('📘 Sổ điểm Speaking theo lớp','<p class="hint">Gộp kết quả của tất cả bài Speaking đã giao cho lớp. Mỗi học sinh một dòng, mỗi bài một cột (lấy lần điểm cao nhất).</p><div data-bk-body></div>');
+  const body=panel.querySelector('[data-bk-body]');
+  body.innerHTML=X().loadingHTML();
+  let items=[];
+  try{items=(await X().DB.list('hw_items')).filter(h=>h&&h.kind==='speaking').map(X().normHW)}
+  catch(e){body.innerHTML=X().errHTML(X().dbErr(e));return}
+  if(!body.isConnected)return;
+  items.sort((a,b)=>String(a.createdAt).localeCompare(String(b.createdAt)));
+  const classes=new Map();
+  items.forEach(hw=>arr(hw.history).forEach(a=>arr(a.classes).forEach(n=>{
+    const k=clsKey(n);if(!k||!a.code)return;
+    if(!classes.has(k))classes.set(k,{name:String(n).trim(),parts:[]});
+    classes.get(k).parts.push({hw,code:a.code});
+  })));
+  if(!classes.size){body.innerHTML='<div class="empty">Chưa có bài Speaking nào được giao.</div>';return}
+  const keys=[...classes.keys()].sort((a,b)=>a.localeCompare(b,'vi',{numeric:true}));
+  body.innerHTML=`<div class="hw-filters"><select class="fi" data-bk-cls aria-label="Lớp">${keys.map(k=>`<option value="${esc(k)}" ${k===clsKey(pick)?'selected':''}>Lớp ${esc(classes.get(k).name)}</option>`).join('')}</select><button class="btn" type="button" data-bk-xl disabled>⬇ Tải 1 file Excel cả lớp</button></div><div data-bk-out></div>`;
+  const sel=body.querySelector('[data-bk-cls]'),out=body.querySelector('[data-bk-out]'),xl=body.querySelector('[data-bk-xl]');
+  let data=null,seq=0;
+  async function load(){
+    const mine=++seq,cl=classes.get(sel.value);
+    data=null;xl.disabled=true;out.innerHTML=X().loadingHTML();
+    let got;
+    try{got=await Promise.all(cl.parts.map(async p=>{
+      const [list,c]=await Promise.all([X().DB.list('hw_sub/'+p.code+'/items'),X().DB.get('hw_codes/'+p.code)]);
+      return {...p,list,roster:arr(c&&c.roster).map(String)};
+    }))}catch(e){if(mine===seq&&out.isConnected)out.innerHTML=X().errHTML(X().dbErr(e))+'<p class="hint">Chọn lại lớp hoặc đóng rồi mở lại để tải. Chưa xuất file để tránh thiếu điểm.</p>';return}
+    if(mine!==seq||!out.isConnected)return;
+    const cols=new Map(),studs=new Map();
+    const stu=n=>{const k=X().nk(String(n||'').normalize('NFC'),'');if(!studs.has(k))studs.set(k,{name:String(n||'').trim(),subs:new Map()});return studs.get(k)};
+    got.forEach(p=>{
+      const ck=(p.hw.setId||p.hw.id)+'|'+p.hw.title;
+      if(!cols.has(ck))cols.set(ck,{key:ck,title:p.hw.title,at:p.hw.createdAt});
+      p.roster.forEach(stu);
+      p.list.forEach(x=>{const m=stu(x.name).subs;if(!m.has(ck))m.set(ck,[]);m.get(ck).push({...x,sp:arr(x.sp)})});
+    });
+    const columns=[...cols.values()];
+    const seen=new Map();columns.forEach(c=>{const n=(seen.get(c.title)||0)+1;seen.set(c.title,n);c.label=n>1?`${c.title} (${n})`:c.title});
+    const rows=[...studs.values()].map(s=>{
+      const cells=columns.map(c=>{const l=s.subs.get(c.key);if(!l)return null;
+        const best=l.slice().sort((a,b)=>waiting(a)-waiting(b)||b.score-a.score)[0];
+        return {wait:waiting(best),score:n100(best.score),pending:best.sp.some(r=>r.pending)}});
+      return {...s,cells,done:cells.filter(Boolean).length,avg:avg(cells.filter(x=>x&&!x.wait).map(x=>x.score))};
+    }).sort((a,b)=>{const g=n=>n.trim().split(/\s+/).pop();return g(a.name).localeCompare(g(b.name),'vi')||a.name.localeCompare(b.name,'vi')});
+    data={cl,columns,rows};
+    const show=x=>!x?'—':x.wait?'chờ chấm':x.score+(x.pending?' ⏳':'');
+    out.innerHTML=rows.length?`<div class="hw-tblw"><table class="hw-tbl"><thead><tr><th>#</th><th>Họ tên</th>${columns.map(c=>`<th class="n" style="white-space:normal;min-width:110px">${esc(c.label)}</th>`).join('')}<th class="n">Đã nộp</th><th class="n">Điểm TB</th></tr></thead><tbody>${rows.map((r,i)=>`<tr><td>${i+1}</td><td><b>${esc(r.name)}</b></td>${r.cells.map(x=>`<td class="n">${show(x)}</td>`).join('')}<td class="n">${r.done}/${columns.length}</td><td class="n"><b>${r.avg??'—'}</b></td></tr>`).join('')}</tbody></table></div>`:'<div class="empty">Lớp này chưa có học sinh nào nộp bài.</div>';
+    xl.disabled=!rows.some(r=>r.done);
+  }
+  sel.onchange=load;
+  xl.onclick=async()=>{
+    if(!data)return;
+    const {cl,columns,rows}=data;
+    const val=x=>!x?'Chưa nộp':x.wait?'Chờ chấm':x.score;
+    const r1=[['STT','Họ tên','Lớp',...columns.map(c=>c.label),'Số bài đã nộp','Điểm trung bình']];
+    rows.forEach((r,i)=>r1.push([i+1,r.name,cl.name,...r.cells.map(val),r.done,r.avg??'']));
+    const r2=[['Họ tên','Bài','Lần làm','Câu','Nội dung','Điểm','Nhận xét của cô','Nộp lúc']];
+    rows.forEach(s=>columns.forEach(c=>(s.subs.get(c.key)||[]).slice().sort((a,b)=>String(a.finishedAt).localeCompare(String(b.finishedAt))).forEach(x=>x.sp.forEach((r,i)=>r2.push([s.name,c.label,x.attempt||1,i+1,String(r.text||''),r.score==null?'':n100(r.score),r.note||'',X().fmtDT(x.finishedAt)])))));
+    const file=cl.name.replace(/[^\p{L}\p{N} ._-]/gu,'-').trim()||'lop';
+    const ok=await X().saveFile(`So diem Speaking lop ${file}.xlsx`,X().xlsxBuild([{name:'Sổ điểm',rows:r1},{name:'Chi tiết',rows:r2}]),'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    toast(ok?'Đã xuất file Excel.':'Chưa tải được file.');
+  };
+  load();
+}
+
 /* ---------- kết quả theo lớp ---------- */
 async function results(hw,tok){
   X().setCur('spk');mount();
   const rows=arr(hw.history);
   let code=(rows[0]||{}).code||'',subs=[],roster=[];
-  view.innerHTML=head('📊 Kết quả nói: '+esc(hw.title),`Grade ${hw.grade} · ${hw.questions.length} câu`,'<button class="btn" type="button" data-xl>⬇ Xuất Excel</button><button class="btn ghost" type="button" data-rf>↻ Tải lại</button>')+
+  view.innerHTML=head('📊 Kết quả nói: '+esc(hw.title),`Grade ${hw.grade} · ${hw.questions.length} câu`,'<button class="btn" type="button" data-xl>⬇ Xuất Excel</button><button class="btn ghost" type="button" data-rf>↻ Tải lại</button><button class="btn" type="button" data-book>📘 Sổ điểm cả lớp (1 file)</button>')+
     (rows.length?`<div class="hw-filters"><select class="fi" data-cls aria-label="Lớp">${rows.map(a=>`<option value="${esc(a.code)}">Lớp ${esc(arr(a.classes).join(', '))} · mã ${esc(a.code)}</option>`).join('')}</select></div><div data-res></div>`:'<div class="empty">Bài này chưa được giao.</div>');
   if(!rows.length)return;
   const q=s=>view.querySelector(s),box=()=>q('[data-res]');
@@ -4392,6 +4461,7 @@ async function results(hw,tok){
       catch(e){toast(X().dbErr(e))}
     };
   }
+  q('[data-book]').onclick=()=>book(clsName());
   q('[data-cls]').onchange=e=>{code=e.target.value;load()};
   q('[data-rf]').onclick=load;
   q('[data-xl]').onclick=async()=>{
@@ -4411,7 +4481,7 @@ function card(x,st,label){
   const h=arr(x.history);
   return `<article class="hw-card"><div class="tags"><span class="tag">🎤 Speaking</span><span class="tag">Lớp ${x.grade}</span><span class="tag">Unit ${x.unit}</span><span class="hw-badge ${st}">${label}</span></div><h3>${esc(x.title)}</h3><p>${x.questions.length} câu nói · Giao cho: ${esc(h.map(a=>arr(a.classes).join(', ')).join(' · '))}</p><div class="acts"><button class="btn sm" data-act="splinks" data-id="${esc(x.id)}" type="button">🔗 Link / QR</button><button class="btn ghost sm" data-act="results" data-id="${esc(x.id)}" type="button">📊 Kết quả</button><button class="btn ghost sm" data-act="del" data-id="${esc(x.id)}" type="button">Xóa</button></div></article>`;
 }
-return {teacher,play,results,card,links,TY,_test:{mergeRead,split,trim,wavB64,totals,normSet}};
+return {teacher,play,results,card,links,book,TY,_test:{mergeRead,split,trim,wavB64,totals,normSet}};
 })();
 </script>
 <script>
